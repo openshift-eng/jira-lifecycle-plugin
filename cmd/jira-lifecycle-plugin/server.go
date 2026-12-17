@@ -1918,14 +1918,14 @@ All associated pull requests must be merged or unlinked from the Jira bug in ord
 						}
 					}
 				} else {
-					// The release-controller will move the Jira to VERIFIED once it's included in an Accepted release
+					// The release-controller will move the Jira to VERIFIED once it's included in an accepted or rejected release.
 					outcomeMessage = func(action string) string {
 						return fmt.Sprintf(`Jira Issue Verification Checks: `+issueLink+`
     :heavy_check_mark:  This pull request was pre-merge verified.
     :heavy_check_mark:  All associated pull requests have merged.
     :heavy_check_mark:  All associated, merged pull requests were pre-merge verified.
 
-`+issueLink+` has been moved to the %s state and will move to the VERIFIED state when the change is available in an accepted nightly payload. :clock4:`, refIssue.Key(), jc.JiraURL(), refIssue.Key(), refIssue.Key(), jc.JiraURL(), refIssue.Key(), options.StateAfterMerge)
+`+issueLink+` has been moved to the %s state and will move to the VERIFIED state when the change is available in an accepted or rejected nightly payload. :clock4:`, refIssue.Key(), jc.JiraURL(), refIssue.Key(), refIssue.Key(), jc.JiraURL(), refIssue.Key(), options.StateAfterMerge)
 					}
 
 					if updateMsg := updateMergedBugStatus(jc, bug, options, log); updateMsg != "" {
@@ -1980,7 +1980,7 @@ All associated pull requests must be merged or unlinked from the Jira bug in ord
 			if verificationOptions.Excluded(e.org, e.repo) {
 				unmergedVerifiedPart += "the issue will automatically be moved to VERIFIED after all of the PRs merge."
 			} else {
-				unmergedVerifiedPart += "the issue will automatically be moved to VERIFIED after all of the changes from the PRs are available in an accepted nightly payload."
+				unmergedVerifiedPart += "the issue will automatically be moved to VERIFIED after all of the changes from the PRs are available in an accepted or rejected nightly payload."
 			}
 			msg += fmt.Sprintf(issueLink+": %s%s%s%s", refIssue.Key(), jc.JiraURL(), refIssue.Key(), mergedMessage("Some"), unmergedMessage, outcomeMessage("not "), unmergedVerifiedPart)
 			continue

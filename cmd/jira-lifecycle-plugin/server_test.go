@@ -3916,7 +3916,7 @@ Instructions for interacting with me using PR comments are available [here](http
     :heavy_check_mark:  All associated pull requests have merged.
     :heavy_check_mark:  All associated, merged pull requests were pre-merge verified.
 
-[Jira Issue OCPBUGS-123](https://my-jira.com/browse/OCPBUGS-123) has been moved to the CLOSED (MERGED) state and will move to the VERIFIED state when the change is available in an accepted nightly payload. :clock4:
+[Jira Issue OCPBUGS-123](https://my-jira.com/browse/OCPBUGS-123) has been moved to the CLOSED (MERGED) state and will move to the VERIFIED state when the change is available in an accepted or rejected nightly payload. :clock4:
 
 <details>
 
@@ -4402,7 +4402,7 @@ Instructions for interacting with me using PR comments are available [here](http
     :heavy_check_mark:  All associated pull requests have merged.
     :heavy_check_mark:  All associated, merged pull requests were pre-merge verified.
 
-[Jira Issue OCPBUGS-123](https://my-jira.com/browse/OCPBUGS-123) has been moved to the MODIFIED state and will move to the VERIFIED state when the change is available in an accepted nightly payload. :clock4:
+[Jira Issue OCPBUGS-123](https://my-jira.com/browse/OCPBUGS-123) has been moved to the MODIFIED state and will move to the VERIFIED state when the change is available in an accepted or rejected nightly payload. :clock4:
 
 <details>
 
@@ -4467,7 +4467,7 @@ All associated pull requests must be merged or unlinked from the Jira bug in ord
 
 [Jira Issue OCPBUGS-123](https://my-jira.com/browse/OCPBUGS-123) has not been moved to the MODIFIED state.
 
-This PR is marked as verified. If the remaining PRs listed above are marked as verified before merging, the issue will automatically be moved to VERIFIED after all of the changes from the PRs are available in an accepted nightly payload.
+This PR is marked as verified. If the remaining PRs listed above are marked as verified before merging, the issue will automatically be moved to VERIFIED after all of the changes from the PRs are available in an accepted or rejected nightly payload.
 
 <details>
 
