@@ -485,7 +485,7 @@ func TestLinkOnlyMultipleIssuesPartialMatch(t *testing.T) {
 	assertNoGitHubMutations(t, fghc)
 }
 
-// --- Key grammar tests ---
+// --- Key grammar and invariant tests ---
 
 func TestLinkOnlyKeyGrammar(t *testing.T) {
 	t.Parallel()
@@ -506,6 +506,22 @@ func TestLinkOnlyKeyGrammar(t *testing.T) {
 		{"zero-only numeric ID rejected",
 			"ACM-0: Fix",
 			[]*jira.Issue{{ID: "10001", Key: "ACM-0", Fields: &jira.IssueFields{Project: jira.Project{Key: "ACM"}}}},
+			false},
+		{"returned project differs but also allowlisted rejected",
+			"ACM-1234: Fix",
+			[]*jira.Issue{{ID: "10001", Key: "ACM-1234", Fields: &jira.IssueFields{Project: jira.Project{Key: "OCPBUGS"}}}},
+			false},
+		{"issue ID with trailing space rejected",
+			"ACM-1234: Fix",
+			[]*jira.Issue{{ID: "10001 ", Key: "ACM-1234", Fields: &jira.IssueFields{Project: jira.Project{Key: "ACM"}}}},
+			false},
+		{"issue ID with sign prefix rejected",
+			"ACM-1234: Fix",
+			[]*jira.Issue{{ID: "+10001", Key: "ACM-1234", Fields: &jira.IssueFields{Project: jira.Project{Key: "ACM"}}}},
+			false},
+		{"issue ID with hex digits rejected",
+			"ACM-1234: Fix",
+			[]*jira.Issue{{ID: "0x2711", Key: "ACM-1234", Fields: &jira.IssueFields{Project: jira.Project{Key: "ACM"}}}},
 			false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -582,6 +598,18 @@ func TestValidateConfigYAMLLinkOnly(t *testing.T) {
         link_only:
           allowed_projects:
             - "123"`, true},
+		{"explicit null rejected", `orgs:
+  o:
+    repos:
+      r:
+        link_only: null`, true},
+		{"omitted link_only accepted", `orgs:
+  o:
+    repos:
+      r:
+        branches:
+          "*":
+            is_open: true`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -591,6 +619,48 @@ func TestValidateConfigYAMLLinkOnly(t *testing.T) {
 			}
 			if !tc.wantErr && err != nil {
 				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidateLinkOnlyRaw(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		wantErr bool
+	}{
+		{"omitted is fine", `orgs:
+  o:
+    repos:
+      r: {}`, false},
+		{"explicit null rejected", `orgs:
+  o:
+    repos:
+      r:
+        link_only: null`, true},
+		{"valid config passes", `orgs:
+  o:
+    repos:
+      r:
+        link_only:
+          allowed_projects:
+            - ACM`, false},
+		{"empty object passes raw check", `orgs:
+  o:
+    repos:
+      r:
+        link_only: {}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			errs := validateLinkOnlyRaw([]byte(tc.yaml))
+			if tc.wantErr && len(errs) == 0 {
+				t.Error("expected error")
+			}
+			if !tc.wantErr && len(errs) > 0 {
+				t.Errorf("unexpected errors: %v", errs)
 			}
 		})
 	}

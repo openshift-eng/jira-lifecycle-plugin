@@ -33,8 +33,13 @@ orgs:
   letter (e.g. `ACM`, `OCPBUGS`). Keys are matched case-insensitively.
 - If `link_only` is present but `allowed_projects` is empty or contains
   invalid keys, the configuration is rejected at startup and on reload.
+- Writing `link_only: null` explicitly in YAML is rejected; remove the key
+  entirely to use lifecycle mode.
 - A repository with any `link_only` configuration (even invalid) will never
-  fall back to legacy lifecycle behavior.
+  fall back to legacy lifecycle behavior at runtime.
+- On config reload failure (invalid YAML, invalid `link_only`, or explicit
+  null), the last valid configuration is retained and an error is logged.
+  Startup rejects the configuration outright.
 
 ## Behavior
 
@@ -82,9 +87,9 @@ The plugin validates issue keys at multiple stages:
    more uppercase alphanumeric characters starting with a letter, and a
    positive numeric ID with no leading zeros.
 4. **Jira verification** - After the Jira lookup, the returned issue's
-   canonical project key must match the allowlist, the resolved issue ID must
-   be a valid positive integer, and the returned key must agree with the
-   requested key.
+   canonical project key must match both the parsed title prefix and the
+   allowlist, the resolved issue ID must consist solely of positive decimal
+   digits, and the returned key must agree with the requested key.
 
 ### Remote link creation
 

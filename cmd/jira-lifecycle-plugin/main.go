@@ -97,6 +97,9 @@ func (o *options) Validate() error {
 	if errs := validateLinkOnly(&config); len(errs) > 0 {
 		return fmt.Errorf("invalid link_only configuration: %w", utilerrors.NewAggregate(errs))
 	}
+	if errs := validateLinkOnlyRaw(bytes); len(errs) > 0 {
+		return fmt.Errorf("invalid link_only configuration: %w", utilerrors.NewAggregate(errs))
+	}
 	o.config = &config
 
 	if err := o.githubEventServerOptions.DefaultAndValidate(); err != nil {
@@ -127,6 +130,9 @@ func (o *options) getConfigWatchAndUpdate() (func(ctx context.Context), error) {
 			return fmt.Errorf("couldn't unmarshal configuration: %w", err)
 		}
 		if errs := validateLinkOnly(&c); len(errs) > 0 {
+			return fmt.Errorf("invalid link_only configuration: %w", utilerrors.NewAggregate(errs))
+		}
+		if errs := validateLinkOnlyRaw(bytes); len(errs) > 0 {
 			return fmt.Errorf("invalid link_only configuration: %w", utilerrors.NewAggregate(errs))
 		}
 

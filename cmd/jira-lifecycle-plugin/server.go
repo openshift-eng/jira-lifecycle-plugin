@@ -63,6 +63,10 @@ var (
 	// is 2+ uppercase alphanumeric characters starting with a letter,
 	// followed by a positive numeric ID with no leading zeros.
 	canonicalIssueKeyRegex = regexp.MustCompile(`^[A-Z][A-Z0-9]+-[1-9][0-9]*$`)
+
+	// positiveDecimalRegex matches a string consisting solely of decimal
+	// digits representing a positive integer (no leading zeros, no sign).
+	positiveDecimalRegex = regexp.MustCompile(`^[1-9][0-9]*$`)
 )
 
 func stripMarkdownLinks(s string) string {
@@ -1185,18 +1189,19 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 			continue
 		}
 
-		// Fail closed if Fields is nil or the resolved ID is not a valid
-		// positive integer.
-		if issue.Fields == nil || issue.ID == "" {
-			continue
-		}
-		resolvedID, parseErr := strconv.Atoi(issue.ID)
-		if parseErr != nil || resolvedID <= 0 {
+		// Fail closed if Fields is nil or the resolved ID is not a string
+		// of positive decimal digits.
+		if issue.Fields == nil || !positiveDecimalRegex.MatchString(issue.ID) {
 			continue
 		}
 
-		// Verify the returned issue key's project matches the allowlist
-		// (canonical project from Jira may differ from title parse).
+		// Verify the returned project key matches the parsed key from the
+		// title AND is in the allowlist. This prevents a scenario where the
+		// returned project differs from the title prefix but is also
+		// allowlisted.
+		if !strings.EqualFold(issue.Fields.Project.Key, refIssue.Project) {
+			continue
+		}
 		if !allowedSet.Has(strings.ToUpper(issue.Fields.Project.Key)) {
 			continue
 		}
@@ -1214,9 +1219,10 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 			title:   title,
 			htmlUrl: pre.PullRequest.HTMLURL,
 		}
-		if _, err := upsertGitHubLinkToIssue(l, issue.ID, s.jc, e); err != nil {
-			l.Debug("Failed to upsert remote link in link-only mode")
-		}
+		// Discard the return: the upsert logs static success messages
+		// internally; errors are intentionally not logged to avoid
+		// emitting Jira-derived content in link-only mode.
+		_, _ = upsertGitHubLinkToIssue(l, issue.ID, s.jc, e)
 	}
 }
 

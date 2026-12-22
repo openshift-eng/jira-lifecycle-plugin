@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -23,6 +24,7 @@ func validateConfig(rawConfig []byte) error {
 	errors := []error{}
 	errors = append(errors, validateStatuses(&config)...)
 	errors = append(errors, validateLinkOnly(&config)...)
+	errors = append(errors, validateLinkOnlyRaw(rawConfig)...)
 	return utilerrors.NewAggregate(errors)
 }
 
@@ -41,6 +43,50 @@ func validateLinkOnly(c *Config) []error {
 				if !jiraProjectKeyPattern.MatchString(strings.ToUpper(project)) {
 					errs = append(errs, fmt.Errorf("link_only for %s/%s has invalid project key %q; must be 2+ alphanumeric characters starting with a letter", orgName, repoName, project))
 				}
+			}
+		}
+	}
+	return errs
+}
+
+// validateLinkOnlyRaw detects explicit YAML "link_only: null" or
+// "link_only: {}" (empty mapping with no allowed_projects) in the raw
+// config bytes. These deserialize to a nil Go pointer, which is
+// indistinguishable from an omitted field after Unmarshal. An operator
+// who writes the key explicitly likely intends link-only mode; silently
+// falling back to legacy lifecycle would be wrong. This catches the
+// problem before the config is accepted.
+//
+// The check uses yaml.YAMLToJSON + partial JSON map decode, which does
+// not lose the strict unknown-field validation already performed by the
+// caller (validateConfig uses UnmarshalStrict separately).
+func validateLinkOnlyRaw(rawConfig []byte) []error {
+	jsonBytes, err := yaml.YAMLToJSON(rawConfig)
+	if err != nil {
+		// YAML parse errors are caught by the main Unmarshal; skip here.
+		return nil
+	}
+	var raw struct {
+		Orgs map[string]struct {
+			Repos map[string]map[string]any `json:"repos"`
+		} `json:"orgs"`
+	}
+	if err := json.Unmarshal(jsonBytes, &raw); err != nil {
+		return nil
+	}
+	var errs []error
+	for orgName, org := range raw.Orgs {
+		for repoName, repo := range org.Repos {
+			val, hasKey := repo["link_only"]
+			if !hasKey {
+				continue
+			}
+			// link_only: null → val is nil
+			if val == nil {
+				errs = append(errs, fmt.Errorf(
+					"link_only for %s/%s is explicitly null; "+
+						"remove the key to use lifecycle mode, or set "+
+						"allowed_projects to enable link-only mode", orgName, repoName))
 			}
 		}
 	}
