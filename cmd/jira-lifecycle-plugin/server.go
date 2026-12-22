@@ -358,6 +358,11 @@ func (s *server) handleIssueComments(l *logrus.Entry, e github.IssueCommentEvent
 	}
 	cfg := s.config()
 
+	// Link-only repos do not process issue comment commands.
+	if cfg.LinkOnlyOptions(e.Repo.Owner.Login, e.Repo.Name) != nil {
+		return
+	}
+
 	events, errs := digestComment(s.ghc, l, e)
 	for _, err := range errs {
 		l.Errorf("failed to digest comment: %v", err)
@@ -393,6 +398,12 @@ func (s *server) handleReviewEvent(l *logrus.Entry, re github.ReviewEvent) {
 	if re.Action != github.ReviewActionSubmitted {
 		return
 	}
+
+	// Link-only repos do not process review comments.
+	if s.config().LinkOnlyOptions(re.Repo.Owner.Login, re.Repo.Name) != nil {
+		return
+	}
+
 	ice := reviewEventToIssueComment(re)
 	cfg := s.config()
 
@@ -1032,7 +1043,17 @@ func (s *server) handlePullRequest(l *logrus.Entry, pre github.PullRequestEvent)
 		l.Infof("Pull Request event for verfified test: %+v", pre)
 	}
 	cfg := s.config()
-	branchOptions := cfg.OptionsForBranch(pre.PullRequest.Base.Repo.Owner.Login, pre.PullRequest.Base.Repo.Name, pre.PullRequest.Base.Ref)
+
+	org := pre.PullRequest.Base.Repo.Owner.Login
+	repo := pre.PullRequest.Base.Repo.Name
+
+	// Link-only repos are routed before any legacy lifecycle logic.
+	if linkOnly := cfg.LinkOnlyOptions(org, repo); linkOnly != nil {
+		s.handlePullRequestLinkOnly(l, pre, linkOnly)
+		return
+	}
+
+	branchOptions := cfg.OptionsForBranch(org, repo, pre.PullRequest.Base.Ref)
 	verificationOptions := cfg.OptionsForPreMergeVerification()
 	event, err := digestPR(l, pre, branchOptions.ValidateByDefault)
 	if err != nil {
@@ -1042,6 +1063,72 @@ func (s *server) handlePullRequest(l *logrus.Entry, pre github.PullRequestEvent)
 		repoOptions := cfg.OptionsForRepo(event.org, event.repo)
 		if err := handle(s.jc, s.ghc, s.bigqueryInserter, repoOptions, branchOptions, verificationOptions, l, *event, s.prowConfigAgent.Config().AllRepos); err != nil {
 			l.Errorf("failed to handle PR: %v", err)
+		}
+	}
+}
+
+// handlePullRequestLinkOnly processes PR events for repos in link-only mode.
+// It handles only opened and edited (title-change) events by creating a Jira
+// remote link pointing to the GitHub PR. No GitHub mutations (comments, labels,
+// checks) are made and no Jira response details are logged.
+func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullRequestEvent, opts *JiraLinkOnlyOptions) {
+	// Only handle opened and edited (title change) actions.
+	if pre.Action != github.PullRequestActionOpened && pre.Action != github.PullRequestActionEdited {
+		return
+	}
+
+	// For edited events, only act when the title actually changed.
+	if pre.Action == github.PullRequestActionEdited {
+		var changes struct {
+			Title struct {
+				From string `json:"from"`
+			} `json:"title"`
+		}
+		if err := json.Unmarshal(pre.Changes, &changes); err != nil || changes.Title.From == "" {
+			return
+		}
+	}
+
+	title := pre.PullRequest.Title
+	issues, missing, noJira, _ := jiraKeyFromTitle(title)
+	if missing || noJira || len(issues) == 0 {
+		return
+	}
+
+	allowedSet := sets.NewString()
+	for _, p := range opts.AllowedProjects {
+		allowedSet.Insert(strings.ToUpper(p))
+	}
+
+	for _, refIssue := range issues {
+		// Check the parsed project key against the allowlist before any Jira lookup.
+		if !allowedSet.Has(strings.ToUpper(refIssue.Project)) {
+			continue
+		}
+
+		// Look up the issue. Fail closed: on any error or nil result, skip silently
+		// (no GitHub comments or labels).
+		issue, err := s.jc.GetIssue(refIssue.Key())
+		if err != nil || issue == nil {
+			continue
+		}
+
+		// Check the canonical project key from Jira against the allowlist.
+		// Fail closed if the canonical project is missing or disallowed.
+		if issue.Fields == nil || !allowedSet.Has(strings.ToUpper(issue.Fields.Project.Key)) {
+			continue
+		}
+
+		// Create or update the remote link (idempotent).
+		e := event{
+			org:     pre.PullRequest.Base.Repo.Owner.Login,
+			repo:    pre.PullRequest.Base.Repo.Name,
+			number:  pre.PullRequest.Number,
+			title:   title,
+			htmlUrl: pre.PullRequest.HTMLURL,
+		}
+		if _, err := upsertGitHubLinkToIssue(l, issue.ID, s.jc, e); err != nil {
+			l.Debug("Failed to upsert remote link in link-only mode")
 		}
 	}
 }

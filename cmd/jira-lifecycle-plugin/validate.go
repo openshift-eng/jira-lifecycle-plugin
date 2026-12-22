@@ -16,7 +16,23 @@ func validateConfig(rawConfig []byte) error {
 	}
 	errors := []error{}
 	errors = append(errors, validateStatuses(&config)...)
+	errors = append(errors, validateLinkOnly(&config)...)
 	return utilerrors.NewAggregate(errors)
+}
+
+func validateLinkOnly(c *Config) []error {
+	var errs []error
+	for orgName, orgOptions := range c.Orgs {
+		for repoName, repoOptions := range orgOptions.Repos {
+			if repoOptions.LinkOnly == nil {
+				continue
+			}
+			if len(repoOptions.LinkOnly.AllowedProjects) == 0 {
+				errs = append(errs, fmt.Errorf("link_only for %s/%s has empty allowed_projects; at least one Jira project key must be specified", orgName, repoName))
+			}
+		}
+	}
+	return errs
 }
 
 func validateStatuses(c *Config) []error {

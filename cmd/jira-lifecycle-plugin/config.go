@@ -36,6 +36,32 @@ type JiraRepoOptions struct {
 	// Options for specific branches in this repo.
 	// The `*` wildcard will apply to all branches.
 	Branches map[string]JiraBranchOptions `json:"branches,omitempty"`
+
+	// LinkOnly, when set with a valid configuration, restricts the plugin
+	// to only creating Jira remote links from issues to GitHub PRs on
+	// PR open and title-edit events. All lifecycle management (labels,
+	// comments, state transitions, cherry-picks, verification) is
+	// disabled for this repository. Issue-comment commands are ignored.
+	LinkOnly *JiraLinkOnlyOptions `json:"link_only,omitempty"`
+}
+
+// JiraLinkOnlyOptions configures a repository for Jira link-only mode.
+//
+// Example configuration:
+//
+//	orgs:
+//	  my-org:
+//	    repos:
+//	      my-repo:
+//	        link_only:
+//	          allowed_projects:
+//	            - ACM
+type JiraLinkOnlyOptions struct {
+	// AllowedProjects is the explicit set of Jira project keys that are
+	// permitted for link-only mode. Must be nonempty for the mode to be
+	// active. Keys are matched case-insensitively against the canonical
+	// project key returned by Jira.
+	AllowedProjects []string `json:"allowed_projects"`
 }
 
 // JiraBugState describes bug states in the Jira plugin config, used
@@ -407,6 +433,25 @@ func (b *Config) OptionsForRepo(org, repo string) map[string]JiraBranchOptions {
 	}
 
 	return options
+}
+
+// LinkOnlyOptions returns the link-only configuration for a repo if it is
+// valid and active, or nil if the repo is not opted in. The configuration
+// fails closed: a nil or empty AllowedProjects list means link-only mode
+// is not active.
+func (b *Config) LinkOnlyOptions(org, repo string) *JiraLinkOnlyOptions {
+	orgOptions, exists := b.Orgs[org]
+	if !exists {
+		return nil
+	}
+	repoOptions, exists := orgOptions.Repos[repo]
+	if !exists {
+		return nil
+	}
+	if repoOptions.LinkOnly == nil || len(repoOptions.LinkOnly.AllowedProjects) == 0 {
+		return nil
+	}
+	return repoOptions.LinkOnly
 }
 
 // ReadFileMaybeGZIP wraps util.ReadBytesMaybeGZIP, returning the decompressed contents
