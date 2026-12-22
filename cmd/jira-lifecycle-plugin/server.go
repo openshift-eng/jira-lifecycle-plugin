@@ -58,6 +58,11 @@ var (
 	jiraIssueReferenceMatch  = regexp.MustCompile(`([[:alnum:]]+)-([[:digit:]]+)`)
 	markdownLinkRegex        = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
 	bugProjects              = sets.New("OCPBUGS", "DFBUGS", "PROJQUAY")
+
+	// canonicalIssueKeyRegex validates a Jira issue key: project key
+	// is 2+ uppercase alphanumeric characters starting with a letter,
+	// followed by a positive numeric ID with no leading zeros.
+	canonicalIssueKeyRegex = regexp.MustCompile(`^[A-Z][A-Z0-9]+-[1-9][0-9]*$`)
 )
 
 func stripMarkdownLinks(s string) string {
@@ -335,6 +340,7 @@ func (s *server) helpProvider(enabledRepos []config.OrgRepo) (*pluginhelp.Plugin
 }
 
 type githubClient interface {
+	GetUserPermission(org, repo, user string) (string, error)
 	IsCollaborator(owner, repo, login string) (bool, error)
 	EditComment(org, repo string, id int, comment string) error
 	GetIssue(org, repo string, number int) (*github.Issue, error)
@@ -1075,6 +1081,10 @@ func (s *server) handlePullRequest(l *logrus.Entry, pre github.PullRequestEvent)
 // It handles only opened and edited (title-change) events by creating a Jira
 // remote link pointing to the GitHub PR. No GitHub mutations (comments, labels,
 // checks) are made and no Jira response details are logged.
+//
+// Authorization: before any Jira call, the webhook sender must have positive
+// write-or-higher permission on the base repository. Missing identity, errors,
+// or insufficient rights fail closed.
 func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullRequestEvent, opts *JiraLinkOnlyOptions) {
 	// Only handle opened and edited (title change) actions.
 	if pre.Action != github.PullRequestActionOpened && pre.Action != github.PullRequestActionEdited {
@@ -1091,6 +1101,10 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 		if err := json.Unmarshal(pre.Changes, &changes); err != nil || changes.Title.From == "" {
 			return
 		}
+		// Same-title edit: no actual change to process.
+		if changes.Title.From == pre.PullRequest.Title {
+			return
+		}
 	}
 
 	title := pre.PullRequest.Title
@@ -1099,19 +1113,68 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 		return
 	}
 
+	// Check allowed title scope before network requests: at least one
+	// parsed project key must be in the allowlist. This avoids permission
+	// API calls for titles that can never produce a link.
 	allowedSet := sets.NewString()
 	for _, p := range opts.AllowedProjects {
 		allowedSet.Insert(strings.ToUpper(p))
 	}
+	hasAllowed := false
+	for _, refIssue := range issues {
+		if refIssue.Project != "" && allowedSet.Has(strings.ToUpper(refIssue.Project)) {
+			hasAllowed = true
+			break
+		}
+	}
+	if !hasAllowed {
+		return
+	}
+
+	// === Authorization gate ===
+	// Require positive write-or-higher permission on the base repo for the
+	// actual authenticated webhook sender. Fail closed: missing identity,
+	// bot/unknown permission, insufficient rights, or errors block all Jira
+	// calls.
+	org := pre.PullRequest.Base.Repo.Owner.Login
+	repo := pre.PullRequest.Base.Repo.Name
+	sender := pre.Sender.Login
+	if sender == "" {
+		l.Debug("link-only: missing sender identity, refusing Jira operations")
+		return
+	}
+
+	perm, err := s.ghc.GetUserPermission(org, repo, sender)
+	if err != nil {
+		l.Debug("link-only: failed to check sender permission, refusing Jira operations")
+		return
+	}
+	switch perm {
+	case "admin", "maintain", "write":
+		// Authorized: write-or-higher permission confirmed.
+	default:
+		// "triage", "read", "none", or any unknown value: deny.
+		// Unknown permission strings fail closed.
+		l.Debug("link-only: sender lacks write permission, refusing Jira operations")
+		return
+	}
 
 	for _, refIssue := range issues {
 		// Skip empty or malformed project keys.
-		if refIssue.Project == "" {
+		if refIssue.Project == "" || refIssue.ID == "" {
 			continue
 		}
 
 		// Check the parsed project key against the allowlist before any Jira lookup.
 		if !allowedSet.Has(strings.ToUpper(refIssue.Project)) {
+			continue
+		}
+
+		// Validate canonical issue key grammar: project key must be 2+
+		// uppercase letters/digits starting with a letter; numeric ID must
+		// be positive with no leading zeros.
+		canonicalKey := strings.ToUpper(refIssue.Project) + "-" + refIssue.ID
+		if !canonicalIssueKeyRegex.MatchString(canonicalKey) {
 			continue
 		}
 
@@ -1122,17 +1185,31 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 			continue
 		}
 
-		// Check the canonical project key from Jira against the allowlist.
-		// Fail closed if the canonical project is missing, the issue has no
-		// resolved ID, or the project is disallowed.
-		if issue.Fields == nil || issue.ID == "" || !allowedSet.Has(strings.ToUpper(issue.Fields.Project.Key)) {
+		// Fail closed if Fields is nil or the resolved ID is not a valid
+		// positive integer.
+		if issue.Fields == nil || issue.ID == "" {
+			continue
+		}
+		resolvedID, parseErr := strconv.Atoi(issue.ID)
+		if parseErr != nil || resolvedID <= 0 {
+			continue
+		}
+
+		// Verify the returned issue key's project matches the allowlist
+		// (canonical project from Jira may differ from title parse).
+		if !allowedSet.Has(strings.ToUpper(issue.Fields.Project.Key)) {
+			continue
+		}
+
+		// Verify the returned issue key agrees with what was requested.
+		if !strings.EqualFold(issue.Key, refIssue.Key()) {
 			continue
 		}
 
 		// Create or update the remote link (idempotent).
 		e := event{
-			org:     pre.PullRequest.Base.Repo.Owner.Login,
-			repo:    pre.PullRequest.Base.Repo.Name,
+			org:     org,
+			repo:    repo,
 			number:  pre.PullRequest.Number,
 			title:   title,
 			htmlUrl: pre.PullRequest.HTMLURL,
