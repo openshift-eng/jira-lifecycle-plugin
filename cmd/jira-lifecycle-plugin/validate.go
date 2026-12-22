@@ -2,12 +2,18 @@ package main
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/openshift-eng/jira-lifecycle-plugin/pkg/status"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/yaml"
 )
+
+// jiraProjectKeyPattern matches valid Jira project keys: 2+ uppercase
+// alphanumeric characters starting with a letter (e.g. "ACM", "OCPBUGS").
+var jiraProjectKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]+$`)
 
 func validateConfig(rawConfig []byte) error {
 	var config Config
@@ -29,6 +35,12 @@ func validateLinkOnly(c *Config) []error {
 			}
 			if len(repoOptions.LinkOnly.AllowedProjects) == 0 {
 				errs = append(errs, fmt.Errorf("link_only for %s/%s has empty allowed_projects; at least one Jira project key must be specified", orgName, repoName))
+				continue
+			}
+			for _, project := range repoOptions.LinkOnly.AllowedProjects {
+				if !jiraProjectKeyPattern.MatchString(strings.ToUpper(project)) {
+					errs = append(errs, fmt.Errorf("link_only for %s/%s has invalid project key %q; must be 2+ alphanumeric characters starting with a letter", orgName, repoName, project))
+				}
 			}
 		}
 	}

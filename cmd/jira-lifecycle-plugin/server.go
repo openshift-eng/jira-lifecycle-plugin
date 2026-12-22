@@ -359,7 +359,8 @@ func (s *server) handleIssueComments(l *logrus.Entry, e github.IssueCommentEvent
 	cfg := s.config()
 
 	// Link-only repos do not process issue comment commands.
-	if cfg.LinkOnlyOptions(e.Repo.Owner.Login, e.Repo.Name) != nil {
+	// Uses isLinkOnlyConfigured to also block invalid configs from falling back to legacy.
+	if cfg.isLinkOnlyConfigured(e.Repo.Owner.Login, e.Repo.Name) {
 		return
 	}
 
@@ -400,7 +401,8 @@ func (s *server) handleReviewEvent(l *logrus.Entry, re github.ReviewEvent) {
 	}
 
 	// Link-only repos do not process review comments.
-	if s.config().LinkOnlyOptions(re.Repo.Owner.Login, re.Repo.Name) != nil {
+	// Uses isLinkOnlyConfigured to also block invalid configs from falling back to legacy.
+	if s.config().isLinkOnlyConfigured(re.Repo.Owner.Login, re.Repo.Name) {
 		return
 	}
 
@@ -1047,9 +1049,11 @@ func (s *server) handlePullRequest(l *logrus.Entry, pre github.PullRequestEvent)
 	org := pre.PullRequest.Base.Repo.Owner.Login
 	repo := pre.PullRequest.Base.Repo.Name
 
-	// Link-only repos are routed before any legacy lifecycle logic.
-	if linkOnly := cfg.LinkOnlyOptions(org, repo); linkOnly != nil {
-		s.handlePullRequestLinkOnly(l, pre, linkOnly)
+	// If link_only is configured (even if invalid), never fall back to legacy.
+	if cfg.isLinkOnlyConfigured(org, repo) {
+		if linkOnly := cfg.LinkOnlyOptions(org, repo); linkOnly != nil {
+			s.handlePullRequestLinkOnly(l, pre, linkOnly)
+		}
 		return
 	}
 
@@ -1101,6 +1105,11 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 	}
 
 	for _, refIssue := range issues {
+		// Skip empty or malformed project keys.
+		if refIssue.Project == "" {
+			continue
+		}
+
 		// Check the parsed project key against the allowlist before any Jira lookup.
 		if !allowedSet.Has(strings.ToUpper(refIssue.Project)) {
 			continue
@@ -1114,8 +1123,9 @@ func (s *server) handlePullRequestLinkOnly(l *logrus.Entry, pre github.PullReque
 		}
 
 		// Check the canonical project key from Jira against the allowlist.
-		// Fail closed if the canonical project is missing or disallowed.
-		if issue.Fields == nil || !allowedSet.Has(strings.ToUpper(issue.Fields.Project.Key)) {
+		// Fail closed if the canonical project is missing, the issue has no
+		// resolved ID, or the project is disallowed.
+		if issue.Fields == nil || issue.ID == "" || !allowedSet.Has(strings.ToUpper(issue.Fields.Project.Key)) {
 			continue
 		}
 

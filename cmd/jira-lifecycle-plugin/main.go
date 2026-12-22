@@ -13,6 +13,7 @@ import (
 	"cloud.google.com/go/bigquery"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/api/option"
+	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	prowconfig "sigs.k8s.io/prow/pkg/config"
 	"sigs.k8s.io/prow/pkg/config/secret"
 	prowflagutil "sigs.k8s.io/prow/pkg/flagutil"
@@ -93,6 +94,9 @@ func (o *options) Validate() error {
 	if err := yaml.Unmarshal(bytes, &config); err != nil {
 		return fmt.Errorf("couldn't unmarshal configuration: %w", err)
 	}
+	if errs := validateLinkOnly(&config); len(errs) > 0 {
+		return fmt.Errorf("invalid link_only configuration: %w", utilerrors.NewAggregate(errs))
+	}
 	o.config = &config
 
 	if err := o.githubEventServerOptions.DefaultAndValidate(); err != nil {
@@ -121,6 +125,9 @@ func (o *options) getConfigWatchAndUpdate() (func(ctx context.Context), error) {
 		var c Config
 		if err := yaml.Unmarshal(bytes, &c); err != nil {
 			return fmt.Errorf("couldn't unmarshal configuration: %w", err)
+		}
+		if errs := validateLinkOnly(&c); len(errs) > 0 {
+			return fmt.Errorf("invalid link_only configuration: %w", utilerrors.NewAggregate(errs))
 		}
 
 		o.mut.Lock()

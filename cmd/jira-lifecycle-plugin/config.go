@@ -435,6 +435,22 @@ func (b *Config) OptionsForRepo(org, repo string) map[string]JiraBranchOptions {
 	return options
 }
 
+// isLinkOnlyConfigured returns true if the repository has any link_only
+// configuration set, regardless of whether it is valid. This prevents
+// fallback to legacy lifecycle behavior when link_only is present but
+// misconfigured (e.g. empty allowed_projects).
+func (b *Config) isLinkOnlyConfigured(org, repo string) bool {
+	orgOptions, exists := b.Orgs[org]
+	if !exists {
+		return false
+	}
+	repoOptions, exists := orgOptions.Repos[repo]
+	if !exists {
+		return false
+	}
+	return repoOptions.LinkOnly != nil
+}
+
 // LinkOnlyOptions returns the link-only configuration for a repo if it is
 // valid and active, or nil if the repo is not opted in. The configuration
 // fails closed: a nil or empty AllowedProjects list means link-only mode
